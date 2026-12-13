@@ -4,8 +4,10 @@
 	"private": true,
 	"scripts": {
 		"studio": "remotion studio src/index.ts",
-		"render": "remotion render Demo out/video.mp4",
-		"still": "remotion still Demo out/frame.png"
+		"render:intro": "remotion render Intro out/Intro.mp4",
+		"render:bullets": "remotion render Bullets out/Bullets.mp4",
+		"render:demo": "remotion render Demo out/Demo.mp4",
+		"still": "remotion still Intro out/frame.png"
 	},
 	"dependencies": {
 		"@remotion/cli": "4.0.549",
