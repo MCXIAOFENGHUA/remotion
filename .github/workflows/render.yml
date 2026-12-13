@@ -1,14 +1,14 @@
 name: Render Opening
 
 # 只在手动触发时运行：仓库页面 → Actions → Render Opening → Run workflow
-# 不再挂 push 触发，避免每次改 src/ 都白跑一个任务、烧免费额度。
+# 不挂 push 触发，避免每次改 src/ 都白跑一个任务、烧免费额度。
 on:
   workflow_dispatch:
     inputs:
       concurrency:
-        description: '并发数（2 核机器建议 2–4）'
+        description: '并发数（留空=按 CPU 核数自动；也可写百分比如 50%）'
         required: false
-        default: '4'
+        default: ''
       scale:
         description: '分辨率缩放（1 = 1080p，0.5 = 540p 预览）'
         required: false
@@ -26,8 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 已提交 package-lock.json，所以这里可以安全开启缓存；
-      # 之前没有 lock 文件时开启会直接报 "Dependencies lock file is not found"。
+      # 已提交 package-lock.json，可以安全开缓存。
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -38,8 +37,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-noto-cjk
 
-      # 用 npm ci 而不是 npm install：严格按 lock 文件还原依赖树，
-      # lock 与 package.json 不一致时直接失败，而不是悄悄装上别的版本。
+      # npm ci 严格按 lock 还原，lock 与 package.json 不一致时直接失败。
       - name: 安装依赖（按 lock 文件精确还原）
         run: npm ci --no-audit --no-fund
 
@@ -48,20 +46,48 @@ jobs:
 
       - name: 渲染
         env:
-          CONC: ${{ inputs.concurrency || '4' }}
+          CONC: ${{ inputs.concurrency || '' }}
           SCALE: ${{ inputs.scale || '1' }}
           FRAMES: ${{ inputs.frames || '' }}
         run: |
-          ARGS="--concurrency=$CONC"
-          [ "$SCALE" != "1" ] && ARGS="$ARGS --scale=$SCALE"
-          [ -n "$FRAMES" ] && ARGS="$ARGS --frames=$FRAMES"
+          # 并发不能超过机器核心数，否则 Remotion 直接报错退出（一帧都不渲）。
+          # 注意：公开仓库的 runner 是 4 核，私有仓库的免费额度是 2 核，
+          # 所以这里不写死，按实际核心数算。
+          CORES="$(nproc)"
+          echo "可用 CPU 核心：$CORES"
+
+          ARGS=""
+          case "$CONC" in
+            *%)
+              echo "用百分比并发：$CONC"
+              ARGS="--concurrency=$CONC"
+              ;;
+            '')
+              echo "未指定并发，用核心数 $CORES"
+              ARGS="--concurrency=$CORES"
+              ;;
+            *)
+              if [ "$CONC" -gt "$CORES" ] 2>/dev/null; then
+                echo "::warning::并发 $CONC 超过可用核心 $CORES，自动降到 $CORES"
+                CONC="$CORES"
+              fi
+              ARGS="--concurrency=$CONC"
+              ;;
+          esac
+
+          if [ "$SCALE" != "1" ]; then
+            ARGS="$ARGS --scale=$SCALE"
+          fi
+          if [ -n "$FRAMES" ]; then
+            ARGS="$ARGS --frames=$FRAMES"
+          fi
+
+          echo "渲染参数：$ARGS"
           mkdir -p out
           npx remotion render Opening out/opening.mp4 $ARGS
 
       # ffprobe 只用来打印规格，不该影响交付。
-      # ubuntu runner 没预装 ffprobe，用 Remotion 自带的 compositor 那一份；
-      # npm 布局下路径是 node_modules/@remotion/compositor-linux-<arch>-gnu/，
-      # 且必须把同目录加进 LD_LIBRARY_PATH，否则 libav*.so 加载不到。
+      # 用 Remotion 自带 compositor 里那份，必须把同目录加进 LD_LIBRARY_PATH。
       - name: 校验产物（不阻断）
         run: |
           ls -lh out/opening.mp4
