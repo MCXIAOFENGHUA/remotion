@@ -13,6 +13,10 @@ on:
         description: '缩放（1 = 1080p，0.5 = 540p 预览）'
         required: true
         default: '1'
+      concurrency:
+        description: '并发数（公开仓库的 runner 是 4 核，默认 4）'
+        required: true
+        default: '4'
       props:
         description: '覆盖默认文案的 JSON，留空用 defaultProps。例：{"title":"新标题"}'
         required: false
@@ -30,6 +34,11 @@ jobs:
         with:
           node-version: '20'
 
+      - name: 机器规格
+        run: |
+          echo "CPU 核心：$(nproc)"
+          free -h | head -2
+
       # 中文字幕必需，不装字会变方块
       - name: 安装中文字体
         run: |
@@ -43,14 +52,28 @@ jobs:
         env:
           COMP: ${{ inputs.composition }}
           SCALE: ${{ inputs.scale }}
+          CONC: ${{ inputs.concurrency }}
           PROPS: ${{ inputs.props }}
         run: |
-          # 并发不能超过实际核心数，超了 Remotion 直接报错退出。
-          # 私有仓库的免费 runner 是 2 核，公开仓库是 4 核。
+          # 默认 4 并发（公开仓库 runner 是 4 核）。
+          # 但并发绝不能超过实际核心数，超了 Remotion 会直接报错退出，
+          # 所以这里再兜一层：取 min(你填的值, nproc)。
           CORES="$(nproc)"
-          echo "CPU 核心：$CORES"
+          TARGET="${CONC:-4}"
+          case "$TARGET" in
+            *%)
+              echo "使用百分比并发：$TARGET"
+              ;;
+            *)
+              if [ "$TARGET" -gt "$CORES" ] 2>/dev/null; then
+                echo "::warning::并发 $TARGET 超过可用核心 $CORES，自动降到 $CORES"
+                TARGET="$CORES"
+              fi
+              ;;
+          esac
+          echo "实际并发：$TARGET（机器 $CORES 核）"
 
-          ARGS="--concurrency=$CORES"
+          ARGS="--concurrency=$TARGET"
           if [ "$SCALE" != "1" ]; then
             ARGS="$ARGS --scale=$SCALE"
           fi
