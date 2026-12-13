@@ -1,4 +1,4 @@
-import type {ReactNode} from 'react';
+import type {CSSProperties, ReactNode} from 'react';
 import {interpolate, useCurrentFrame} from 'remotion';
 
 type Props = {
@@ -6,7 +6,7 @@ type Props = {
 	delay?: number;
 	duration?: number;
 	translateY?: number;
-	style?: React.CSSProperties;
+	style?: CSSProperties;
 };
 
 /** 淡入 + 上浮。delay 用帧数算，别用秒，掰镜头时好对。 */
