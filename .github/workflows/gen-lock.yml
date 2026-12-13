@@ -1,0 +1,37 @@
+name: 生成 package-lock.json
+
+# 一次性工作流：只解析依赖树、生成 lock 文件并提交回仓库。
+# 跑完就会被删除，不要长期保留。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  gen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 生成 lock（--package-lock-only 不下载 node_modules）
+        run: npm install --package-lock-only --no-audit --no-fund
+
+      - name: 提交回 main
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -z "$(git status --porcelain package-lock.json)" ]; then
+            echo "lock 文件没有变化，跳过提交"
+            exit 0
+          fi
+          git add package-lock.json
+          git commit -m "chore: 生成 package-lock.json 固定依赖树"
+          git push

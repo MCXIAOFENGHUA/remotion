@@ -1,7 +1,7 @@
 name: Render Opening
 
-# 在 GitHub 的免费 Linux 机器上渲染，不用自己的电脑/手机。
-# 用法：仓库页面 → Actions → Render Opening → Run workflow
+# 只在手动触发时运行：仓库页面 → Actions → Render Opening → Run workflow
+# 不再挂 push 触发，避免每次改 src/ 都白跑一个任务、烧免费额度。
 on:
   workflow_dispatch:
     inputs:
@@ -17,13 +17,6 @@ on:
         description: '只渲染某段（留空=全片；例：0-63）'
         required: false
         default: ''
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'public/**'
-      - 'package.json'
-      - 'remotion.config.ts'
 
 jobs:
   render:
@@ -33,21 +26,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 注意：不要加 cache: 'npm'。
-      # 它要求仓库里有 package-lock.json / yarn.lock，
-      # 本项目没有（依赖由 npm install 现场解析），加了会直接报
-      # "Dependencies lock file is not found" 并在这一步失败。
+      # 已提交 package-lock.json，所以这里可以安全开启缓存；
+      # 之前没有 lock 文件时开启会直接报 "Dependencies lock file is not found"。
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
 
       - name: 安装中文字体
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-noto-cjk
 
-      - name: 安装依赖
-        run: npm install --no-audit --no-fund
+      # 用 npm ci 而不是 npm install：严格按 lock 文件还原依赖树，
+      # lock 与 package.json 不一致时直接失败，而不是悄悄装上别的版本。
+      - name: 安装依赖（按 lock 文件精确还原）
+        run: npm ci --no-audit --no-fund
 
       - name: 渲染前体检
         run: bash preflight.sh .
@@ -65,20 +59,20 @@ jobs:
           npx remotion render Opening out/opening.mp4 $ARGS
 
       # ffprobe 只用来打印规格，不该影响交付。
-      # 注意：GitHub 的 ubuntu runner 没有预装 ffprobe，
-      # 这里优先用 Remotion 自带的那份，找不到就跳过，绝不因此失败。
+      # ubuntu runner 没预装 ffprobe，用 Remotion 自带的 compositor 那一份；
+      # npm 布局下路径是 node_modules/@remotion/compositor-linux-<arch>-gnu/，
+      # 且必须把同目录加进 LD_LIBRARY_PATH，否则 libav*.so 加载不到。
       - name: 校验产物（不阻断）
         run: |
           ls -lh out/opening.mp4
-          FFPROBE="$(find node_modules/.pnpm -name ffprobe -type f 2>/dev/null | head -1)"
-          if [ -n "$FFPROBE" ]; then
-            LIBDIR="$(dirname "$FFPROBE")"
-            echo "用 Remotion 自带 ffprobe: $FFPROBE"
-            LD_LIBRARY_PATH="$LIBDIR:${LD_LIBRARY_PATH:-}" "$FFPROBE" -v error \
+          COMP="$(ls -d node_modules/@remotion/compositor-linux-*-gnu 2>/dev/null | head -1)"
+          if [ -n "$COMP" ] && [ -x "$COMP/ffprobe" ]; then
+            echo "用自带 ffprobe: $COMP"
+            LD_LIBRARY_PATH="$COMP:${LD_LIBRARY_PATH:-}" "$COMP/ffprobe" -v error \
               -show_entries stream=codec_name,width,height,r_frame_rate:format=duration,size \
               -of compact out/opening.mp4 || echo "（ffprobe 读取失败，不影响交付）"
           else
-            echo "（没找到 ffprobe，跳过规格检查；文件存在即视为成功）"
+            echo "（没找到 compositor 里的 ffprobe，跳过规格检查；文件存在即视为成功）"
           fi
 
       - name: 上传成片（可在 Actions 页面下载）
